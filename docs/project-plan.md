@@ -1,315 +1,319 @@
 # AI Job Hunter — Project Plan
 
-> Working document for evolving the existing repository. This plan is intended to be used with an AI coding assistant inside the IDE. It describes the intended product, constraints, recommended architecture, implementation sequence, and rough effort estimates.
+> This is the implementation source of truth: scope, architecture decisions, milestones, acceptance criteria, and estimates. The [README](../README.md) is the concise public introduction and current project overview.
 
-## 1. Project context
+## 1. Product goal
 
-**Repository:** [Nourhen633/ai-job-hunter](https://github.com/Nourhen633/ai-job-hunter)
+Build an AI-assisted job-search automation agent with a dashboard interface. It should help a user:
 
-The project already exists. The goal is to improve and extend this codebase incrementally, not to create a new repository or replace the project with an unrelated implementation.
+1. Discover relevant job opportunities from configured, permitted sources.
+2. Import, normalize, filter, and organize job data.
+3. Compare job requirements with an editable candidate profile.
+4. Explain matching results, including strengths, gaps, and uncertainty.
+5. Prepare tailored CV content and German or English cover-letter drafts.
+6. Track application progress and next actions.
+7. Eventually assist with preparing supported online application forms.
 
-The repository has been described as an early-stage Python project using:
+**Human control is a core requirement:** the system may prepare information and drafts, but the user reviews them and personally performs the final submission. The first release does not need browser automation or a fully autonomous agent.
 
-- Python
-- FastAPI
-- PostgreSQL
-- SQLAlchemy
-- Pydantic
+## 2. Scope and product workflow
 
-The current repository overview includes `backend/main.py`, `backend/database.py`, and `backend/models.py`, along with a root `README.md` and `requirements.txt`. The README describes database connectivity and initial tables as started, while several product features remain planned. This is a high-level inventory, not a complete code audit; inspect the actual files before making implementation decisions.
+The target end-to-end workflow is:
 
-## 2. Product vision
+```mermaid
+flowchart TD
+    A["Job sources / Manual import"] --> B["Discover and extract"]
+    B --> C["Normalize · validate · deduplicate"]
+    C --> D[("PostgreSQL storage")]
+    P["Candidate profile and preferences"] --> E["Explainable matching"]
+    D --> E
+    E --> F["Select a job"]
+    F --> G["Generate application drafts"]
+    P --> G
+    G --> H["Dashboard: review and edit"]
+    H --> I["User approves content"]
+    I --> J["User submits application"]
+    J --> K["Track status and next action"]
+    K --> H
+```
 
-Build an AI-assisted job-search and application-preparation platform that helps a student:
+### Pipeline responsibilities
 
-1. Discover relevant job opportunities.
-2. Filter jobs according to personal requirements.
-3. Compare each job description with a truthful candidate profile and CV.
-4. Explain why a job is or is not a good match.
-5. Draft a tailored German or English cover letter (`Anschreiben`).
-6. Track applications and their status.
-7. Eventually prepare application forms in a browser, while leaving the final review and submission to the user.
-
-The product should reduce repetitive work without making application decisions or submitting applications autonomously.
-
-
-## 2A. Intended user experience: a daily job-search dashboard
-
-The product is a dashboard-first web application, not primarily a chatbot. The user opens it each day and sees newly discovered opportunities and the status of work already prepared.
-
-A typical daily flow is:
-
-1. A scheduled job-discovery task checks configured, permitted job sources.
-2. New postings are extracted, normalized, validated, and checked for duplicates.
-3. Jobs are saved with their source URL and the date they were discovered.
-4. Matching evaluates each job against the user's editable profile and preferences.
-5. Suitable jobs appear in the dashboard, with an explanation of matched requirements, missing requirements, and uncertainty.
-6. For a selected job, the system prepares a tailored CV version and motivation-letter draft using only verified profile information.
-7. Where a website permits it, a later browser-assistance feature may fill supported form fields and show a preview.
-8. The user reviews and corrects all information and personally clicks the final Submit button.
-
-The dashboard should make the status visible: newly found, needs review, documents drafted, form preparation available, submitted by user, interview, rejected, or offer. These statuses must not imply that an application was submitted unless the user confirms it.
-
-The product can include a manual “Find jobs now” action as well as scheduled discovery. A dashboard is the main interface; a chat interface is optional and not required for the first release.
-
-## 2B. Processing pipelines and agent responsibilities
-
-Use deterministic application code for predictable steps and AI only where language understanding or generation is useful.
-
-- **Job discovery pipeline:** fetch permitted sources → extract fields → normalize → validate → deduplicate → store.
-- **Matching pipeline:** load job and candidate profile → compare required/preferred criteria → calculate an explainable estimate → store reasons and uncertainties.
-- **Document pipeline:** load approved profile facts and selected job → generate a tailored draft → validate factual claims → save a version for user review.
-- **Browser-preparation workflow (later):** open a user-selected application page → identify supported fields → propose/fill values → show a preview → hand control back to the user before submission.
-
-An AI agent may choose among narrowly scoped tools, such as analyze_job, explain_match, or draft_cover_letter. It must not have an unrestricted ability to submit applications. The first release does not require an autonomous agent; reliable pipelines are the foundation.
-
-## 5A. Technology guide: what each technology is for
-
-This section explains the technologies mentioned in this plan. A technology is a tool, not a feature by itself; add it only when the project needs the capability.
-
-| Technology | What it is used for in AI Job Hunter | When / why to use it |
+| Stage | Responsibility | Preferred implementation |
 |---|---|---|
-| **Python** | Main backend programming language. Implements job collection, matching, document workflows, and integrations. | Keep it because the existing backend is Python. |
-| **FastAPI** | Web framework that exposes HTTP API endpoints to the dashboard and other clients. It validates requests and returns responses. | Use it as the thin API layer; keep business logic in services. |
-| **Pydantic** | Defines and validates the shape and types of incoming and outgoing data, such as job preferences and job records. | Use it at API boundaries and for structured data returned by integrations. |
-| **PostgreSQL** | Relational database that persistently stores profiles, jobs, preferences, generated document metadata, and application statuses. | Use it for durable structured data; do not store secrets or raw private CV files in public Git. |
-| **SQLAlchemy** | Python database toolkit/ORM. Maps Python objects to database tables and performs queries and transactions. | Keep it for database access; avoid putting SQL queries in API route handlers. |
-| **Alembic** | Database migration tool. Records and applies controlled schema changes as tables and columns evolve. | Introduce before the database schema changes frequently or is shared. |
-| **LLM API** | Provides language understanding and generation: extracting requirements, explaining matches, and drafting tailored letters. | Use behind a provider-independent service interface; validate its output and factual claims. |
-| **Agent tools / function calling** | Lets an LLM request specific application functions, such as analyzing a job or drafting a letter. | Add after reliable functions exist. Expose only narrow, permission-checked tools. |
-| **Streamlit** | Python framework for quickly building a simple interactive dashboard without a separate JavaScript frontend. | Good for a fast prototype; less flexible for a polished, complex product UI. |
-| **React** | JavaScript library for building interactive frontend components and dashboard screens. | Choose for a richer, more customizable web interface. |
-| **TypeScript** | JavaScript with static types; helps catch frontend data and interface mistakes during development. | Use with React to make API data contracts clearer and safer. |
-| **Playwright** | Browser automation and testing framework. Can navigate pages, inspect forms, and fill supported fields. | Later phase only; respect site rules and stop before final submission. |
-| **pytest** | Python testing framework for unit and integration tests. | Test matching rules, services, validation, and API behavior. |
-| **FastAPI TestClient / httpx** | Tools for sending HTTP requests to the API in automated tests. | Test endpoints and expected responses without manually opening the UI. |
-| **Docker** | Packages an application and its runtime dependencies into a reproducible container. | Add when local setup differs across machines or deployment requires it. |
-| **Docker Compose** | Runs multiple local services together, for example the API and PostgreSQL database. | Useful for one-command local development when the project has multiple services. |
-| **GitHub Actions** | CI automation that can install dependencies and run tests/checks when code is pushed or a pull request is opened. | Add once basic tests exist; it catches regressions early. |
-| **Background worker** | Separate process that runs longer tasks outside the immediate API request, such as source collection or document generation. | Add when tasks take too long for a normal request/response cycle. |
-| **Scheduler** | Starts recurring tasks at defined times, such as daily job discovery. | Add for the daily dashboard workflow; keep manual “run now” as a fallback. |
-| **Logging** | Records operational events and errors to help diagnose failures. | Avoid logging CV contents, credentials, or unnecessary personal data. |
-| **Environment variables / .env** | Supplies configuration and secrets at runtime without hard-coding them in source code. | Keep real .env files out of Git; commit only a placeholder .env.example. |
-| **REST API / HTTP** | Standard request/response communication between the frontend, backend, and supported external services. | Use clear endpoint contracts and appropriate status codes. |
+| Discovery | Find jobs from approved sources or manual input | Source-specific adapters and a manual import endpoint |
+| Extraction | Convert source content into structured fields | Parser/adapter with explicit source metadata |
+| Normalization | Standardize titles, locations, employment types, and fields | Deterministic Python services |
+| Validation | Reject or flag incomplete/invalid records | Pydantic schemas and business rules |
+| Deduplication | Detect repeated postings | Stable source IDs where available; normalized URL and similarity as fallback |
+| Persistence | Save jobs, profiles, preferences, and applications | SQLAlchemy repositories and PostgreSQL |
+| Matching | Compare job requirements with profile facts | Deterministic filters and explainable scoring first; AI extraction as a separately validated step |
+| Document drafting | Create job-specific application drafts | LLM service with structured inputs and factuality checks |
+| Review and tracking | Show results, edits, approvals, and application status | One dashboard frontend and FastAPI endpoints |
+| Submission | Final action on an external application site | User-controlled; no automatic final submission |
 
-### Recommended frontend decision
+### What “agent” means in this project
 
-The current plan deliberately leaves the frontend choice open until the repository audit and user approval. Choose **Streamlit** if the immediate goal is a working prototype with minimal frontend complexity. Choose **React + TypeScript** if the goal is a polished dashboard with richer interactions and the user is willing to maintain a separate frontend. Do not build both initially.
+Use ordinary Python code for predictable tasks such as validation, filtering, database operations, and status changes. Use an LLM for language-heavy tasks such as interpreting job descriptions and drafting text. An agent, if introduced, may select among narrowly scoped, permission-checked tools (for example, `analyze_job` or `draft_cover_letter`). It must not receive an unrestricted tool that submits applications.
 
-### Important architecture vocabulary
+## 3. Initial user preferences
 
-- **API route:** the HTTP entry point that receives a request; it should delegate work rather than contain the whole workflow.
-- **Service:** a Python module/class that owns a business capability, such as job matching.
-- **Pipeline:** a defined sequence of processing steps with explicit inputs, outputs, and error handling.
-- **Agent:** an LLM-driven component that can select among approved tools within defined limits; it is not synonymous with every automation.
-- **Background task:** work performed outside the immediate web request so the dashboard remains responsive.
-- **Human-in-the-loop:** a required user review/approval step before consequential actions, especially application submission.
+The first configuration should support the following example preferences, without hard-coding them into business logic:
 
-## 3. Initial target-job filters
-
-Make filters configurable rather than hard-coding them into business logic. The initial example profile is:
-
-- Employment type: Werkstudent only.
+- Employment type: Werkstudent.
 - Working time: maximum 20 hours per week.
 - Location: Darmstadt, Frankfurt am Main, and realistically reachable nearby locations.
-- Transport: public transport; assume no car.
-- Fields: software development, backend/full-stack engineering, AI, and cybersecurity.
+- Transport: public transport; no car assumed.
+- Fields: software development, backend/full-stack, AI, and cybersecurity.
 - Languages: German and English.
-- Exclude full-time roles, freelance work, and unrelated jobs.
+- Exclude full-time, freelance, and unrelated roles.
 
-The user must be able to edit these preferences later.
+All preferences should be editable by the user.
 
-## 4. Core features
+## 4. Current repository baseline
 
-### 4.1 Job discovery and import
+The following is verified from the current `main` branch source files:
 
-- Start with reliable, permitted sources such as company career pages, university/job-board feeds, and supported public job APIs.
-- Allow manual import using a job URL or pasted job description.
-- Store source URL, company, role title, location, employment type, working hours (when known), description, date found, and source metadata.
-- Detect likely duplicates.
-- Do not assume that scraping a website is permitted. Respect terms of service, robots rules, rate limits, and access restrictions.
+| Area | Current state |
+|---|---|
+| FastAPI | `backend/main.py` creates the app and exposes a basic root endpoint |
+| Database configuration | `backend/database.py` loads `.env` settings and creates a SQLAlchemy engine |
+| PostgreSQL connectivity | A simple `SELECT 1` connection test is present |
+| ORM foundation | `backend/models.py` defines `User`, `JobOffer`, and `Application` with relationships |
+| Dependencies | `requirements.txt` includes FastAPI, SQLAlchemy, psycopg, Streamlit, and related packages |
+| Job discovery and import | Not implemented |
+| CRUD API for core entities | Not implemented in the inspected `main.py` |
+| Matching and AI drafting | Not implemented |
+| Dashboard | Not implemented |
+| Automated test suite | Not yet established in the inspected project files |
 
-### 4.2 Candidate profile
+This is a source-level baseline, not a claim that every local development environment is configured identically. Re-check the code before each implementation milestone.
 
-- Store editable education, skills, projects, experience, languages, availability, and preferences.
-- Allow the user to provide a CV and optionally other application documents.
-- Treat uploaded CV information as the source of truth.
-- Do not invent qualifications, work experience, language levels, grades, or achievements.
-- Keep personal documents and profile data private; never commit them to Git.
+## 5. Architecture direction
 
-### 4.3 Explainable job matching
+Keep the current Python backend and PostgreSQL foundation. Grow the application in small layers:
 
-- Compare job requirements with the candidate profile.
-- Show a match score only as an estimate, not as a guarantee of getting an interview.
-- Explain matched skills, missing requirements, location/working-time compatibility, and uncertainties.
-- Distinguish required qualifications from optional or preferred ones.
-- Let the user correct inaccurate profile or matching information.
+```text
+Frontend (decision pending: Streamlit OR React + TypeScript)
+                 |
+             FastAPI
+                 |
+       API routes / schemas
+                 |
+        Application services
+       /         |          \
+ Job pipeline  Matching   Document drafting
+       \         |          /
+          Repositories
+                 |
+             SQLAlchemy
+                 |
+             PostgreSQL
 
-### 4.4 AI-assisted application documents
+External job sources and LLM provider connect through isolated adapters/services.
+```
 
-- Generate a tailored cover-letter draft in German or English.
-- Ground every factual claim in the candidate profile, CV, or user-approved information.
-- Highlight missing information instead of filling gaps with invented claims.
-- Let the user edit and approve the draft before using it.
-- Keep an interface/provider abstraction so the LLM provider can be changed without rewriting the application.
+### Technology decisions
 
-### 4.5 Application tracking
-
-- Track saved, planned, in-progress, submitted, interview, rejected, and offer states (the exact statuses can be refined).
-- Store application date, job link, document versions, notes, and next action.
-- Provide a simple dashboard and search/filter controls.
-
-### 4.6 Browser-assisted form preparation — later milestone
-
-- Consider Playwright only after job data, profile data, document generation, and tracking are reliable.
-- Browser automation may help open a user-selected application page and prepare supported fields.
-- Show the user what will be entered and allow review/correction.
-- Stop before the final **Submit** action. The user must review declarations and click Submit themselves.
-- Never bypass CAPTCHA, MFA, anti-bot controls, or website restrictions.
-- Never make legal, work-authorization, salary, diversity, or other declarations on the user's behalf without explicit confirmation.
-- Do not store website passwords or session cookies in the project database.
-
-## 5. Recommended technical direction
-
-Keep the existing technologies where they are working. Avoid adding complexity before there is a clear need.
-
-| Area | Recommendation | Why |
+| Technology | Purpose | Decision |
 |---|---|---|
-| Backend API | Python + FastAPI | Already part of the project; typed API and automatic API documentation |
-| Data validation | Pydantic | API request/response validation |
-| Database | PostgreSQL | Relational storage for jobs, profiles, and applications |
-| ORM | SQLAlchemy | Already part of the project |
-| Schema migrations | Alembic | Version and safely evolve database schema |
-| AI integration | Provider interface/service layer | Keep provider-specific code separate and replaceable |
-| Frontend | Choose one: Streamlit for a fast prototype, or React + TypeScript for a richer portfolio UI | Avoid building two frontends at the start |
-| Browser automation | Playwright, in a later phase | Form preparation after the core workflow is stable |
-| Testing | pytest + FastAPI TestClient/httpx | Test API and business logic |
-| Packaging | Docker / Docker Compose when useful | Reproducible local development |
-| CI | GitHub Actions | Run tests and basic checks automatically |
+| Python | Main application language and workflow implementation | Keep |
+| FastAPI | HTTP API consumed by the frontend | Keep |
+| Pydantic | Validate request/response data and structured integration output | Use |
+| PostgreSQL | Persistent relational data | Keep |
+| SQLAlchemy | ORM, queries, and transactions | Keep |
+| psycopg | PostgreSQL driver | Keep |
+| python-dotenv | Load local environment configuration | Keep for local development |
+| Alembic | Versioned database schema migrations | Add before schema changes accumulate |
+| LLM API | Job-description understanding and application-document drafting | Add behind a provider-independent service |
+| Streamlit | Fast Python dashboard | Option A for a quick MVP |
+| React + TypeScript | More customizable web dashboard | Option B for a richer frontend |
+| pytest + httpx | Unit, integration, and API tests | Add early |
+| Playwright | Browser automation and form preparation | Later phase only |
+| Docker / Compose | Reproducible local services | Add when useful, not as a prerequisite |
+| GitHub Actions | Automated checks on pushes and pull requests | Add after tests exist |
 
-### Architecture principles
+### Frontend decision — do not build both
 
-- Keep API routes, business logic/services, database access/models, and external integrations separated.
-- Keep secrets in environment variables; provide a safe `.env.example` with placeholders.
-- Add database migrations before schema changes become difficult to manage.
-- Use small, testable functions and clear types.
-- Add logging without logging CV contents, secrets, or unnecessary personal data.
-- Prefer deterministic matching rules first; add semantic/LLM-assisted matching as a separately testable enhancement.
-- Document setup, environment variables, migrations, tests, and common commands in the README.
+Choose one option after the backend API contract and first dashboard requirements are clear:
 
-## 6. Copy/paste prompt for the AI coding assistant in the IDE
+- **Streamlit:** quickest route to a working Python dashboard; suitable for an MVP and lower frontend overhead.
+- **React + TypeScript:** more control over interaction design and a stronger separate frontend engineering exercise; requires maintaining a second application and API client.
 
-Use the following prompt in the AI assistant while the existing repository is open:
+Record the selected option here when the decision is made. Until then, the frontend remains undecided. The presence of Streamlit in `requirements.txt` alone does not mean a dashboard has been implemented or that the choice is final.
 
----
+### Suggested backend structure (evolve incrementally)
 
-You are helping me develop my existing GitHub project **AI Job Hunter**. Work inside the repository that is already open in the IDE.
+Do not create all folders at once. Introduce them when the relevant milestone needs them.
 
-### Important: inspect before changing anything
+```text
+backend/
+├── main.py                 # FastAPI app creation
+├── database.py             # Engine, Base, session configuration
+├── models.py               # SQLAlchemy table models (can later be split)
+├── schemas/                # Pydantic request/response schemas
+├── api/                    # HTTP route modules
+├── services/               # Business workflows and pipelines
+├── repositories/           # Database access (if query complexity warrants it)
+└── integrations/           # Job-source and LLM adapters
+tests/
+```
 
-1. Inspect the complete current project structure and read the relevant source files, README, dependency files, and configuration.
-2. Identify what is already implemented and what is only described as planned.
-3. Do not assume that the current code matches this plan.
-4. Do not create a new repository, replace the project with a new template, or perform a broad rewrite.
-5. Do not edit files in the first response. First give me an audit and wait for my approval.
+Keep route handlers thin: validate input, call a service, and return a response. Keep business logic testable outside HTTP routes.
 
-### Product goal
+## 6. Data and domain model
 
-Help me build an AI-assisted job-search and application-preparation platform. It should find relevant Werkstudent opportunities, compare them with my profile/CV, explain the match, draft tailored German or English cover letters, and track applications. In a later phase it may help prepare supported application forms in a browser, but it must stop before the final Submit action so that I can review everything and submit myself.
+The initial ORM models are a starting point, not the final schema. Evolve them only when a feature requires it.
 
-### Initial job preferences
+### Initial entities
 
-Make these settings configurable:
+- **User:** identity and profile reference.
+- **JobOffer:** company, title, location, description, source URL, and discovery metadata.
+- **Application:** association between a user and a job, status, notes, and relevant dates.
 
-- Werkstudent positions only.
-- Maximum 20 hours per week.
-- Darmstadt, Frankfurt am Main, and nearby locations realistically reachable by public transport.
-- Software development, backend/full-stack, AI, and cybersecurity.
-- German- or English-language roles.
-- Exclude full-time, freelance, and unrelated jobs.
+### Likely additions as features are implemented
 
-### Existing technology direction
+- Candidate profile details and structured skills.
+- Search preferences and location/working-time constraints.
+- Job-source identifiers and normalized fields for deduplication.
+- Match result, matched requirements, missing requirements, and explanation.
+- Generated document metadata and version history.
+- Application events, review state, and next-action date.
 
-The project already uses or plans to use Python, FastAPI, PostgreSQL, SQLAlchemy, and Pydantic. Preserve and improve these where appropriate. Consider Alembic for migrations, pytest and httpx for tests, a replaceable LLM-provider interface, and Playwright only for a later browser-preparation phase.
+Avoid storing a large amount of structured information in a single free-text field when it needs to be filtered or queried. Decide how CV files are stored before implementing uploads; never commit personal CVs to the repository.
 
-For the frontend, recommend either Streamlit for a quick prototype or React with TypeScript for a more substantial UI. Explain the trade-offs and recommend one; do not build both at the beginning.
+## 7. Implementation milestones
 
-### Required behavior and safeguards
+Estimates are approximate focused development hours for a student working incrementally with AI coding assistance. They include learning and debugging but can change after the code audit.
 
-- Never invent skills, qualifications, grades, experience, language levels, or achievements.
-- Base generated application documents on information I provided or explicitly approved.
-- Explain matching results and uncertainties; do not present a score as a hiring guarantee.
-- Protect CVs and personal data. Never commit secrets, CVs, or private application documents to Git.
-- Never bypass CAPTCHA, MFA, anti-bot protections, or website terms.
-- Never click the final Submit button or submit an application automatically.
-- Ask me before making legal, work-authorization, salary, or other sensitive declarations.
-- Do not push commits, delete files, overwrite major parts of the project, or make destructive Git changes without my approval.
+| # | Milestone | Main deliverable | Estimate |
+|---:|---|---|---:|
+| 0 | Repository audit and setup | Verified code inventory, clean local setup, architecture decisions | 3–5 h |
+| 1 | Backend foundation | Configuration, database session lifecycle, clear API/service boundaries, error handling | 6–10 h |
+| 2 | Profile and job management | Pydantic schemas, CRUD endpoints, database constraints, initial migrations | 8–14 h |
+| 3 | Job import pipeline | Manual import plus first permitted source, normalization, validation, deduplication | 8–14 h |
+| 4 | Explainable matching | Configurable filters, requirement comparison, score and reasons | 8–12 h |
+| 5 | AI-assisted document drafting | Replaceable LLM integration, grounded prompts, draft storage and review | 10–16 h |
+| 6 | Application tracking and dashboard | Status workflow, notes, search/filter UI, user review | 10–18 h |
+| 7 | Quality and portfolio release | Automated tests, security review, demo data, documentation, CI | 10–16 h |
+| 8 | Browser-assisted form preparation (optional) | Playwright proof of concept with preview and human handoff | 12–20 h |
 
-### How to work with me
+**Estimated first portfolio release (milestones 0–7): 63–105 hours.**  
+**Including optional browser preparation: 75–125 hours.**
 
-I am a Computer Science Bachelor student and want to understand the implementation, not just receive code. Explain new concepts in clear, beginner-friendly language. Work in small milestones. Before significant changes, explain what you plan to change and why. Add comments where they genuinely help, tests for important behavior, and update documentation as features are added. Avoid unnecessary dependencies and overengineering.
+The estimate is a planning range, not a deadline. Build the reliable core before adding browser automation.
 
-### Your first task — audit only
+## 8. Milestone acceptance criteria
 
-Return:
+A milestone is complete when its behavior can be demonstrated and its important paths are tested.
 
-1. A concise summary of the current architecture and project structure.
-2. What is already implemented, with references to the actual files and code you inspected.
-3. What is incomplete, missing, or risky.
-4. Recommended architecture and frontend choice, with reasons.
-5. A prioritized milestone plan with dependencies.
-6. Rough development-time estimates for each milestone and for the complete project.
-7. The first small implementation task you recommend.
+### Milestone 1 — backend foundation
+- Application starts using documented commands.
+- Configuration and secrets are not hard-coded.
+- Database sessions are opened and closed safely.
+- API routes delegate to services rather than containing all business logic.
+- Errors are returned consistently and do not expose credentials.
 
-Do not modify any files yet. Wait for my approval after presenting the audit and plan.
+### Milestone 2 — profile and job management
+- User/profile and job data can be created, read, updated, and deleted where appropriate.
+- Invalid input receives useful validation errors.
+- Database relationships and constraints are tested.
+- Schema changes can be reproduced using migrations.
 
----
+### Milestone 3 — job import
+- A user can add a job manually.
+- At least one permitted source can be imported.
+- Required fields are validated and normalized.
+- Duplicate postings are detected without silently discarding meaningful differences.
+- Source URL and discovery metadata are retained.
 
-## 7. Development roadmap and rough effort estimates
+### Milestone 4 — matching
+- Required and preferred criteria are distinguished.
+- User preferences are applied consistently.
+- The result explains matches, gaps, and unknown information.
+- A score is clearly described as an estimate, not a hiring prediction.
 
-These are planning estimates for a student building the project incrementally, with AI coding assistance. Actual effort depends on the state of the existing code, debugging, UI scope, and the number of job sources.
+### Milestone 5 — document drafting
+- Drafts use only profile facts supplied or approved by the user.
+- Missing facts are flagged rather than invented.
+- The user can review and edit a draft.
+- Provider errors and malformed model output are handled safely.
 
-| Milestone | Scope | Estimate |
-|---|---|---:|
-| 0. Repository audit | Inspect existing code, identify gaps, agree on architecture | 3–5 hours |
-| 1. Backend foundation | Clean separation of routes/services/data access, configuration, error handling | 6–10 hours |
-| 2. Candidate profile and job database | Profile/job models, validation, migrations, CRUD endpoints | 8–14 hours |
-| 3. Job collection and filtering | First permitted source(s), manual URL/text import, filters, deduplication | 6–10 hours |
-| 4. Explainable matching | Requirement extraction, rule-based score, match explanations | 8–12 hours |
-| 5. AI cover-letter drafting | LLM service abstraction, grounded prompts, draft editing, tests | 10–16 hours |
-| 6. Tracking and dashboard | Application lifecycle, notes, status updates, frontend | 10–18 hours |
-| 7. Browser form preparation | Playwright prototype, supported fields, preview and human handoff | 12–20 hours |
-| 8. Quality and release preparation | Tests, security review, documentation, demo data, CI | 10–16 hours |
-| **Total** | **End-to-end first portfolio version** | **78–130 hours** |
+### Milestone 6 — tracking and dashboard
+- The user can inspect saved opportunities and match results.
+- Application statuses are explicit and editable.
+- A job is not marked as submitted unless the user confirms submission.
+- The frontend uses the documented API contract.
 
-### Suggested order
+### Milestone 7 — portfolio release
+- Important business logic and API routes have automated tests.
+- A clean local setup is documented.
+- Demo data contains no private information.
+- Secrets and personal documents are excluded from version control.
+- The README accurately distinguishes implemented from planned features.
 
-Build and test the foundation before browser automation. A reliable job database, candidate profile, matching explanation, and cover-letter workflow make a stronger and safer first version than an early automation script that fills websites unreliably.
+### Milestone 8 — optional browser preparation
+- Only a user-selected application is opened.
+- Supported form fields are filled from user-approved data.
+- The user sees a preview and can correct every value.
+- Automation stops before the final Submit action.
+- CAPTCHA, MFA, anti-bot controls, and website restrictions are not bypassed.
 
-A practical first portfolio release could include milestones 0–6. Treat browser form preparation as a separate advanced feature.
+## 9. Security, privacy, and reliability requirements
 
-## 8. Definition of a good first release
+These requirements apply throughout development:
 
-The first portfolio-ready version should let a user:
+- Store secrets in environment variables; commit only a placeholder `.env.example`.
+- Exclude CVs, personal documents, tokens, cookies, and local database dumps from Git.
+- Minimize personal data stored and logged.
+- Never invent profile facts or application claims.
+- Validate and constrain external input, including job descriptions and URLs.
+- Treat external job-page text as untrusted input; do not allow it to override system rules or tool permissions.
+- Keep LLM tools narrowly scoped and permission-checked.
+- Respect source terms, rate limits, and access restrictions.
+- Never bypass CAPTCHA, MFA, or anti-bot protections.
+- Require explicit user review for sensitive declarations and all final application submissions.
+- Handle source failures, malformed records, duplicate data, and LLM failures without corrupting stored data.
 
-- Configure job preferences and maintain a candidate profile.
-- Add jobs manually and from at least one permitted source.
-- Filter and save relevant opportunities.
-- See an understandable match explanation.
-- Generate and edit a truthful, tailored cover-letter draft.
-- Track each application and its status.
-- Run the project locally using documented setup instructions.
-- Run automated tests.
-- Demonstrate the application using synthetic data, without exposing personal documents or credentials.
+## 10. Working method with an AI coding assistant
 
-Browser-assisted form preparation is not required for this first release.
+Use this agreement whenever working in the IDE:
 
-## 9. Working agreement and next steps
+1. Inspect the existing files before proposing changes.
+2. Explain the goal and affected files before significant edits.
+3. Work in small, reviewable milestones.
+4. Explain new concepts in beginner-friendly language; do not provide unexplained code.
+5. Add comments/docstrings where they clarify intent, not as noise.
+6. Add tests for important behavior and explain how to run them.
+7. Do not introduce a dependency without explaining why it is needed.
+8. Do not delete files, rewrite large sections, push commits, or make destructive Git changes without approval.
+9. Update the README when implemented behavior changes; update this plan when scope or architecture decisions change.
+10. After each milestone, summarize what changed, what was tested, and what remains.
 
-1. Open the existing repository in the IDE.
-2. Give the IDE assistant the prompt in Section 6.
-3. Review its audit and compare it with this plan.
-4. Approve one small milestone at a time.
-5. Keep this document updated when architecture, scope, or estimates change.
+### Reusable IDE prompt
 
-**Important:** The estimates are approximate, not deadlines. Prioritize a working, understandable, secure application over implementing every planned feature at once.
+```text
+You are helping me develop my existing AI Job Hunter repository.
+
+Before changing anything:
+1. Inspect the relevant project files and current Git state.
+2. Compare the implementation with the milestone in docs/project-plan.md.
+3. Tell me what is already implemented, what is missing, and which files you propose to change.
+4. Wait for my approval before making significant changes.
+
+Work in small steps. I am a Computer Science Bachelor student and want to understand the implementation. Explain concepts and design decisions clearly, document meaningful code, and add tests for important behavior.
+
+Preserve the existing architecture unless you explain why a change is needed. Avoid unnecessary dependencies and overengineering. Never expose secrets or personal documents. Never invent candidate facts. Never bypass website protections or submit an application automatically. I must review and perform the final submission myself.
+
+After an approved change, explain the files changed, the behavior added, the tests run, and the next step. Do not push commits or make destructive Git changes without my approval.
+```
+
+## 11. First next steps
+
+1. Confirm this plan against the local working tree and the latest GitHub branch.
+2. Check that the local `.env` is ignored and add a safe `.env.example`.
+3. Establish a repeatable test setup.
+4. Implement database session management and the first small API feature.
+5. Update the README only when the implementation changes.
+
+**Keep this plan as the detailed implementation reference.** The README should remain shorter and focus on explaining the product and its verified current state.
